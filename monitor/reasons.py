@@ -26,6 +26,7 @@ REASONS = {
     "draw_not_published": "당첨번호가 아직 발표되지 않았습니다. 다음 예약 실행에서 다시 확인합니다.",
     "unexpected_draw_shape": "당첨번호 응답 형식이 예상과 다릅니다. " + SITE_FORMAT,
     "invalid_game_count": "게임 수는 1~5만 가능합니다.",
+    "invalid_semi_count": "게임마다 고정할 번호 수는 1~5개만 가능합니다.",
     "unexpected_redirect": "사이트가 동행복권 밖의 주소로 이동시켜 안전을 위해 멈췄습니다.",
     "credential_redirect": "로그인 정보를 다른 주소로 다시 보내라는 응답이라 안전을 위해 멈췄습니다.",
     "invalid_redirect": "사이트의 페이지 이동 응답이 비정상입니다.",

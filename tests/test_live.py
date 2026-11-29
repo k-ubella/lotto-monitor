@@ -154,7 +154,7 @@ class LiveTests(unittest.TestCase):
         import re, pathlib
         source = "".join(path.read_text(encoding="utf-8") for path in pathlib.Path("monitor").glob("*.py"))
         codes = set(re.findall(r'ReadFailure\("([a-z_]+)"\)', source)) | set(re.findall(r'ValueError\("([a-z_]+)"\)', source))
-        codes -= {"invalid_game", "invalid_webhook"}  # internal parse errors, mapped before reaching alerts
+        codes -= {"invalid_game", "invalid_webhook", "draw_missing", "draw_shape"}  # internal parse errors, mapped before reaching alerts
         missing = sorted(c for c in codes if c not in REASONS and c != "access_denied")
         self.assertEqual(missing, [])
         self.assertIn("로그인 상태로 인정하지", explain("access_denied", "balance"))

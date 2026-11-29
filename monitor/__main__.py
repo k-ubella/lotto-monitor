@@ -31,12 +31,18 @@ def main(argv: list[str] | None = None) -> int:
     buy.add_argument("--diagnostic", action="store_true", help="번호·잔액 없이 단계·진단 코드만 출력")
     buy.add_argument("--notify", action="store_true", help="결과를 Discord로 전송 (성공 시 번호·잔액 포함)")
     buy.add_argument("--record", type=Path, help="구매 요청을 보낸 경우 회차·번호를 CSV에 추가 (잔액 제외)")
+    buy.add_argument("--semi-count", type=int, default=3, choices=range(1, 6),
+                     help="게임마다 ML이 고정할 번호 수 (기본 3, 나머지는 자동)")
+    buy.add_argument("--auto", action="store_true", help="ML 반자동 대신 전부 자동(genType 0)으로 구매")
     top_up = commands.add_parser("catchup", help="토요일 보충 구매: 이번 회차 5게임 한도까지 예치금 범위에서 채움")
     top_up.add_argument("--records", type=Path, default=Path("records"), help="구매 기록 폴더 또는 CSV (기본 records)")
     top_up.add_argument("--dry-run", action="store_true", help="잔액·회차·부족 수량까지 확인하고 구매 요청은 보내지 않음")
     top_up.add_argument("--diagnostic", action="store_true", help="번호·잔액 없이 단계·진단 코드·건수만 출력")
     top_up.add_argument("--notify", action="store_true", help="결과를 Discord로 전송 (성공 시 번호·잔액 포함)")
     top_up.add_argument("--record", type=Path, help="구매 요청을 보낸 경우 회차·번호를 CSV에 추가 (잔액 제외)")
+    top_up.add_argument("--semi-count", type=int, default=3, choices=range(1, 6),
+                        help="게임마다 ML이 고정할 번호 수 (기본 3, 나머지는 자동)")
+    top_up.add_argument("--auto", action="store_true", help="ML 반자동 대신 전부 자동(genType 0)으로 보충 구매")
     draw = commands.add_parser("check", help="공개 당첨번호와 records/purchases.csv를 대조 (로그인 없음)")
     draw.add_argument("--round", type=int, help="확인할 회차 (기본: 가장 최근 추첨 회차)")
     draw.add_argument("--records", type=Path, default=Path("records"), help="구매 기록 폴더 (기본 records)")
@@ -66,7 +72,8 @@ def main(argv: list[str] | None = None) -> int:
                 else:
                     print(f"{failed_attempt}번째 시도 실패(구매 요청 전 · {failed.code}) — {int(wait)}초 후 재시도")
 
-            outcome = buy_with_retry(args.games, args.dry_run, on_retry=report_retry)
+            outcome = buy_with_retry(args.games, args.dry_run, on_retry=report_retry,
+                                     semi_count=0 if args.auto else args.semi_count)
             if args.record is not None:
                 append_records(args.record, outcome)
             print(outcome.diagnostic() if args.diagnostic else format_purchase(outcome))
@@ -90,7 +97,8 @@ def main(argv: list[str] | None = None) -> int:
                 else:
                     print(f"{failed_attempt}번째 시도 실패(구매 요청 전 · {failed.code}) — {int(wait)}초 후 재시도")
 
-            outcome = catchup_with_retry(args.records, args.dry_run, on_retry=report_top_up_retry)
+            outcome = catchup_with_retry(args.records, args.dry_run, on_retry=report_top_up_retry,
+                                         semi_count=0 if args.auto else args.semi_count)
             if args.record is not None:
                 append_records(args.record, outcome)
             print(outcome.diagnostic() if args.diagnostic else format_catchup(outcome))

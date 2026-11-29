@@ -17,9 +17,11 @@ import os
 from pathlib import Path
 
 from .balance import GAME_PRICE_KRW, KST, SHORTAGE_HEADLINE, WEEKLY_GAME_LIMIT, footer_time, shortage_lines
+from .ml import DEFAULT_SEMI_COUNT
 from .purchase import (DEFAULT_ATTEMPTS, DEFAULT_RETRY_DELAY, RETRY_BUDGET_SECONDS, UNAVAILABLE_CODES,
-                       LottoPurchaser, format_purchased_games, transport_code, with_retry)
+                       LottoPurchaser, format_purchased_games, selection_summary, transport_code, with_retry)
 from .reasons import explain
+from .selection import choose
 from .live import ReadFailure, encrypt_credentials
 
 SALES_CLOSE_HOUR = 20  # 동행복권 인터넷 판매는 토요일 20:00 KST에 마감한다.
@@ -100,17 +102,20 @@ def plan_top_up(bought: int, unconfirmed: int, balance_krw: int) -> tuple[int, i
 def format_catchup(outcome: CatchupOutcome) -> str:
     """Discord markdown for the Saturday top-up, in the same voice as the weekday purchase."""
     round_label = f"{outcome.round}회" if outcome.round else "회차 미확인"
+    selection_line = selection_summary(outcome.sources)
     if outcome.status == "ok":
         total = outcome.purchased_in_round + len(outcome.games)
         lines = [f"🛟 **로또6/45 {round_label} · 토요일 보충 {len(outcome.games)}게임 구매 완료** ({len(outcome.games) * GAME_PRICE_KRW:,}원)"]
+        lines += [selection_line] if selection_line else []
         lines += format_purchased_games(outcome.games)
         lines.append(f"이번 회차 {total}/{WEEKLY_GAME_LIMIT}게임")
         lines.append(f"💰 남은 잔액 **{outcome.balance_krw:,}원**" if outcome.balance_krw is not None else "💰 남은 잔액 확인 불가")
         lines += shortage_lines(outcome.balance_krw)
     elif outcome.status == "dry_run":
         lines = [f"🧪 **점검 실행 · {round_label} 토요일 보충 계획**",
-                 f"이번 회차 구매 {outcome.purchased_in_round}/{WEEKLY_GAME_LIMIT}게임 · 부족 {outcome.missing}게임 · 예치금으로 {outcome.requested}게임 가능",
-                 "실제 구매는 하지 않았습니다."]
+                 f"이번 회차 구매 {outcome.purchased_in_round}/{WEEKLY_GAME_LIMIT}게임 · 부족 {outcome.missing}게임 · 예치금으로 {outcome.requested}게임 가능"]
+        lines += [selection_line] if selection_line else []
+        lines.append("실제 구매는 하지 않았습니다.")
     elif outcome.status == "skipped" and outcome.code == "round_complete":
         lines = [f"✅ **{round_label} {WEEKLY_GAME_LIMIT}게임 모두 구매 완료** — 토요일 보충 없음"]
         if outcome.balance_krw is not None:
@@ -147,7 +152,7 @@ def format_catchup(outcome: CatchupOutcome) -> str:
 
 
 def catchup(purchaser: LottoPurchaser, username: str, password: str, records, dry_run: bool = False,
-            now: datetime | None = None) -> CatchupOutcome:
+            now: datetime | None = None, semi_count: int = DEFAULT_SEMI_COUNT) -> CatchupOutcome:
     """Top up this round once: read the deposit and the log, then send at most one request."""
     now = now or datetime.now(timezone.utc)
     observed = now.astimezone(KST).isoformat(timespec="seconds")
@@ -165,37 +170,42 @@ def catchup(purchaser: LottoPurchaser, username: str, password: str, records, dr
         return done("error", transport_code(error))
     bought, unconfirmed = round_tickets(records, plan.round)
     missing, buy_count, code = plan_top_up(bought, unconfirmed, plan.balance_krw)
+    # 번호 고르기는 구매 요청 전에 끝난다. 실패하면 자동으로 폴백하고 보충 구매는 계속한다.
+    selection = choose(plan.round, buy_count, semi_count) if buy_count else None
     counts = {"round": plan.round, "purchased_in_round": bought, "missing": missing,
-              "requested": buy_count, "balance_krw": plan.balance_krw, "sources": dict(purchaser.detail)}
+              "requested": buy_count, "balance_krw": plan.balance_krw,
+              "sources": {**purchaser.detail, **(selection.detail if selection else {})}}
     if code != "top_up":
         return done("skipped" if code != "deposit_short" else "insufficient", code, **counts)
     if dry_run:
         return done("dry_run", "purchase_ready", **counts)
-    result = purchaser.submit(plan, buy_count, observed)
+    result = purchaser.submit(plan, buy_count, observed, selection)
     return CatchupOutcome(result.observed_at, result.status, result.stage, result.code,
                           round=result.round or plan.round, purchased_in_round=bought, missing=missing,
                           requested=buy_count, games=result.games, balance_krw=result.balance_krw,
                           remote_message=result.remote_message, sources=result.sources)
 
 
-def catchup_from_environment(records, dry_run: bool = False) -> CatchupOutcome:
+def catchup_from_environment(records, dry_run: bool = False, semi_count: int = DEFAULT_SEMI_COUNT) -> CatchupOutcome:
     username, password = os.environ.get("LOTTO_USERNAME", ""), os.environ.get("LOTTO_PASSWORD", "")
     if not username or not password:
-        return catchup(LottoPurchaser(None), username, password, records, dry_run)
+        return catchup(LottoPurchaser(None), username, password, records, dry_run, semi_count=semi_count)
     try:
         import requests
         import Crypto.Cipher.PKCS1_v1_5
     except ImportError:
         return CatchupOutcome(datetime.now(KST).isoformat(timespec="seconds"), "error", "dependencies", "dependencies_missing")
     with requests.Session() as session:
-        return catchup(LottoPurchaser(session, encrypt_credentials), username, password, records, dry_run)
+        return catchup(LottoPurchaser(session, encrypt_credentials), username, password, records, dry_run,
+                       semi_count=semi_count)
 
 
 def catchup_with_retry(records, dry_run: bool = False, *, attempts: int = DEFAULT_ATTEMPTS,
                        delay: float = DEFAULT_RETRY_DELAY, budget: float = RETRY_BUDGET_SECONDS,
-                       attempt=None, sleep=None, clock=None, on_retry=None) -> CatchupOutcome:
+                       attempt=None, sleep=None, clock=None, on_retry=None,
+                       semi_count: int = DEFAULT_SEMI_COUNT) -> CatchupOutcome:
     """Like `buy_with_retry`: only failures before the purchase request are tried again."""
-    run = attempt or (lambda: catchup_from_environment(records, dry_run))
+    run = (lambda: catchup_from_environment(records, dry_run, semi_count)) if attempt is None else (lambda: attempt())
     return with_retry(run, attempts=attempts, delay=delay, budget=budget, sleep=sleep, clock=clock, on_retry=on_retry)
 
 

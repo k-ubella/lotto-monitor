@@ -61,7 +61,8 @@ class PurchaseTests(unittest.TestCase):
         self.assertIn("남은 잔액 **3,000원**", message)
         self.assertRegex(message, r"🕗 \d{4}-\d{2}-\d{2} \([월화수목금토일]\) \d{2}:\d{2} KST")
         self.assertLessEqual(len(message), 2000)
-        self.assertNotIn("44", outcome.diagnostic())
+        # 진단에는 번호가 없어야 한다. 회차(1244 같은 4자리)는 공개 값이므로 단어 단위로 본다.
+        self.assertNotRegex(outcome.diagnostic(), r"\b(?:01|02|04|27|39|44)\b")
 
     def test_purchase_message_warns_when_the_deposit_is_left_short(self):
         short = buyer(purchase_session(response(SUCCESS), response({"data": {"userMndp": {"totalAmt": 1000}}}))).buy("example", "example", 2)
@@ -129,7 +130,11 @@ class PurchaseTests(unittest.TestCase):
         replies = sequence() + [response({"ready_ip": "x"}), response(text="<html></html>"), response({"data": {"result": {"ltEpsd": 1246}}})]
         outcome = buyer(Mock(request=Mock(side_effect=replies), cookies=[])).buy("example", "example", 1, dry_run=True)
         self.assertEqual(outcome.round, 1246)
-        self.assertEqual(json.loads(outcome.diagnostic()), {"status": "dry_run", "stage": "game_page", "code": "purchase_ready", "requested": 1, "purchased": 0, "login_redirects": [], "login_final": "/login/securityLoginCheck.do", "round_source": "api", "dates_source": "computed"})
+        diagnostic = json.loads(outcome.diagnostic())
+        ml_keys = {key for key in diagnostic if key.startswith(("ml_", "selection_"))} | {"semi_count"}
+        self.assertEqual({key: value for key, value in diagnostic.items() if key not in ml_keys},
+                         {"status": "dry_run", "stage": "game_page", "code": "purchase_ready", "requested": 1, "purchased": 0, "login_redirects": [], "login_final": "/login/securityLoginCheck.do", "round_source": "api", "dates_source": "computed"})
+        self.assertEqual((diagnostic["selection_mode"], diagnostic["ml_expected_round"]), ("semi", 1245))
 
     def test_login_cookie_is_shared_with_game_server(self):
         cookies = [SimpleNamespace(name="JSESSIONID", value="v", domain="www.dhlottery.co.kr"),
@@ -143,6 +148,79 @@ class PurchaseTests(unittest.TestCase):
         with patch.dict("os.environ", {}, clear=True), patch("socket.socket", side_effect=AssertionError("Network forbidden")), contextlib.redirect_stdout(io.StringIO()) as output:
             self.assertEqual(main(["buy", "--diagnostic"]), 1)
         self.assertEqual(json.loads(output.getvalue())["code"], "credentials_missing")
+
+
+class SemiAutoTests(unittest.TestCase):
+    def buy_params(self, session):
+        buys = [c for c in session.request.call_args_list if c.args[1] == BUY_URL]
+        return json.loads(buys[-1].kwargs["data"]["param"])
+
+    def test_purchase_sends_gen_type_2_with_three_fixed_numbers(self):
+        session = purchase_session(response(SUCCESS), response({"data": {"userMndp": {"totalAmt": 3000}}}))
+        outcome = buyer(session).buy("example", "example", 1)
+        param = self.buy_params(session)
+        self.assertEqual([entry["genType"] for entry in param], ["2"])
+        self.assertRegex(param[0]["arrGameChoiceNum"], r"^\d{1,2},\d{1,2},\d{1,2}$")
+        numbers = [int(n) for n in param[0]["arrGameChoiceNum"].split(",")]
+        self.assertEqual((len(set(numbers)), numbers), (3, sorted(numbers)))
+        self.assertTrue(all(1 <= n <= 45 for n in numbers))
+        diagnostic = json.loads(outcome.diagnostic())
+        self.assertEqual((diagnostic["selection_mode"], diagnostic["selection_code"]), ("semi", "ml_ready"))
+        self.assertEqual(diagnostic["ml_expected_round"], 1244)
+        self.assertNotIn(param[0]["arrGameChoiceNum"], outcome.diagnostic())
+        self.assertIn("ML 반자동 · 게임마다 3개 번호 고정", format_purchase(outcome))
+
+    def test_each_game_gets_its_own_three_numbers(self):
+        from monitor import selection as selection_module
+        fixed = selection_module.Selection("semi", 3, ((3, 7, 11), (2, 9, 40)))
+        session = purchase_session(response(SUCCESS), response({"data": {"userMndp": {"totalAmt": 3000}}}))
+        with patch("monitor.purchase.choose", return_value=fixed):
+            buyer(session).buy("example", "example", 2)
+        self.assertEqual(self.buy_params(session), [
+            {"genType": "2", "arrGameChoiceNum": "3,7,11", "alpabet": "A"},
+            {"genType": "2", "arrGameChoiceNum": "2,9,40", "alpabet": "B"},
+        ])
+
+    def test_a_broken_history_still_buys_all_games_automatically(self):
+        from monitor import selection as selection_module
+        from monitor.ml import HistoryError
+
+        def broken_loader(target):
+            raise HistoryError("history_file")
+
+        session = purchase_session(response(SUCCESS), response({"data": {"userMndp": {"totalAmt": 3000}}}))
+        with patch("monitor.purchase.choose",
+                   lambda round_no, games, semi_count: selection_module.choose(round_no, games, semi_count, loader=broken_loader)):
+            outcome = buyer(session).buy("example", "example", 2)
+        self.assertEqual((outcome.status, len(outcome.games)), ("ok", 2))
+        self.assertEqual(self.buy_params(session), [
+            {"genType": "0", "arrGameChoiceNum": None, "alpabet": "A"},
+            {"genType": "0", "arrGameChoiceNum": None, "alpabet": "B"},
+        ])
+        diagnostic = json.loads(outcome.diagnostic())
+        self.assertEqual((diagnostic["selection_mode"], diagnostic["ml_error"]), ("auto", "history_file"))
+        self.assertIn("🎲 자동 · 이번 게임은 전부 자동으로 구매", format_purchase(outcome))
+
+    def test_auto_flag_and_semi_count_reach_the_purchase(self):
+        seen = []
+
+        def fake_buy(games, dry_run=False, on_retry=None, semi_count=3):
+            seen.append(semi_count)
+            return outcome("dry_run", "purchase_ready", "game_page")
+
+        with patch("monitor.purchase.buy_with_retry", fake_buy), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(main(["buy", "--diagnostic"]), 0)
+            self.assertEqual(main(["buy", "--diagnostic", "--auto"]), 0)
+            self.assertEqual(main(["buy", "--diagnostic", "--semi-count", "2"]), 0)
+        self.assertEqual(seen, [3, 0, 2])
+
+    def test_dry_run_reports_the_selection_without_numbers(self):
+        session = purchase_session()
+        outcome = buyer(session).buy("example", "example", 1, dry_run=True)
+        diagnostic = json.loads(outcome.diagnostic())
+        self.assertEqual(diagnostic["selection_mode"], "semi")
+        self.assertIn("ML 반자동", format_purchase(outcome))
+        self.assertNotIn(BUY_URL, [c.args[1] for c in session.request.call_args_list])
 
 
 def outcome(status, code, stage="login_page"):
@@ -267,7 +345,7 @@ class RetryTests(unittest.TestCase):
         ready = outcome("dry_run", "purchase_ready", "game_page")
         calls = []
 
-        def fake_buy(games, dry_run=False, on_retry=None):
+        def fake_buy(games, dry_run=False, on_retry=None, semi_count=3):
             calls.append((games, dry_run))
             on_retry(1, outcome("error", "connect_timeout"), DEFAULT_RETRY_DELAY)
             return ready

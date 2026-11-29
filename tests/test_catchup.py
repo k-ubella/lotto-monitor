@@ -128,6 +128,33 @@ class CatchupTests(unittest.TestCase):
         self.assertIn("남은 잔액 **5,000원**", message)
         self.assertNotIn("예치금 부족", message)
 
+    def test_top_up_is_semi_auto_per_game(self):
+        outcome, session_, _ = self.run_top_up(2500, [], games_bought=2)
+        param = json.loads([c for c in session_.request.call_args_list if c.args[1] == BUY_URL][0].kwargs["data"]["param"])
+        self.assertEqual([entry["genType"] for entry in param], ["2", "2"])
+        for entry, slot in zip(param, "AB"):
+            numbers = [int(n) for n in entry["arrGameChoiceNum"].split(",")]
+            self.assertEqual((entry["alpabet"], len(set(numbers))), (slot, 3))
+        self.assertIn("ML 반자동 · 게임마다 3개 번호 고정", format_catchup(outcome))
+
+    def test_a_broken_history_still_tops_up_automatically(self):
+        from monitor import selection as selection_module
+        from monitor.ml import HistoryError
+
+        def broken_loader(target):
+            raise HistoryError("history_file")
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = write_records(folder, rows("1252", cooked=4))
+            session_ = session(6000, response(success(1)), response({"data": {"userMndp": {"totalAmt": 5000}}}))
+            with patch("monitor.catchup.choose",
+                       lambda round_no, games, semi_count: selection_module.choose(round_no, games, semi_count, loader=broken_loader)):
+                outcome = catchup(buyer(session_), "example", "example", path, now=SATURDAY_10)
+        self.assertEqual(outcome.status, "ok")
+        param = json.loads([c for c in session_.request.call_args_list if c.args[1] == BUY_URL][0].kwargs["data"]["param"])
+        self.assertEqual(param, [{"genType": "0", "arrGameChoiceNum": None, "alpabet": "A"}])
+        self.assertIn("🎲 자동", format_catchup(outcome))
+
     def test_top_up_warns_after_buying_when_the_deposit_is_left_short(self):
         outcome, _, _ = self.run_top_up(4000, rows("1252", cooked=4))
         message = format_catchup(outcome)

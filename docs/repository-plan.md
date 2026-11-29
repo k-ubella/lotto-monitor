@@ -39,7 +39,11 @@ monitor/records.py           # 로컬 SQLite 저장 및 읽기 전용 조회
 monitor/__main__.py          # 오프라인 CLI
 monitor/live.py              # 명시적으로 실행하는 로그인·잔액 조회
 monitor/discord.py           # 명시적 전송과 메시지 재조회 검증
-monitor/purchase.py          # 로또6/45 자동번호 구매 (시도당 요청 1회, 구매 전 실패만 재시도)
+monitor/purchase.py          # 로또6/45 구매 (시도당 요청 1회, 구매 전 실패만 재시도)
+monitor/ml.py                # lotto-lab 로지스틱 회귀 이식 (점수·가중 추출)
+monitor/draws.py             # 과거 회차 번들 + 공개 API 백필
+monitor/selection.py         # 게임별 반자동 번호 고르기와 자동 폴백
+monitor/data/draws.json      # 1~1252회 과거 회차
 monitor/winning.py           # 공개 당첨번호와 구매 기록 대조
 monitor/stats.py             # 구매·당첨 통계 (records/STATS.md)
 requirements-live.txt        # 조회 어댑터의 선택적 의존성
@@ -50,6 +54,9 @@ tests/test_discord.py
 tests/test_purchase.py
 tests/test_winning.py
 tests/test_stats.py
+tests/test_ml.py
+tests/test_draws.py
+tests/test_selection.py
 .github/workflows/test.yml   # 모의 데이터 테스트, 예약 없음
 .github/workflows/buy-lotto.yml  # 월~금 08:55 KST 구매
 .github/workflows/check-winning.yml  # 토 21:30 KST 당첨 확인

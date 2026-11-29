@@ -12,7 +12,9 @@ import time
 
 from .balance import KST, GAME_PRICE_KRW, WEEKLY_GAME_LIMIT, footer_time as _footer_time
 from .balance import shortage_lines as balance_shortage_lines
+from .ml import DEFAULT_SEMI_COUNT
 from .reasons import explain
+from .selection import Selection, choose, game_params
 from .live import BalanceReader, ReadFailure, encrypt_credentials, transport_code
 
 
@@ -109,16 +111,35 @@ def format_purchased_games(games: tuple[Game, ...]) -> list[str]:
     return lines
 
 
+def selection_summary(sources: dict) -> str:
+    """One Discord line describing how this run chose numbers (never printed to Actions logs)."""
+    sources = sources or {}
+    if sources.get("selection_mode") == "semi":
+        count = sources.get("semi_count", DEFAULT_SEMI_COUNT)
+        text = f"🧠 ML 반자동 · 게임마다 {count}개 번호 고정"
+        rounds, last = sources.get("ml_rounds"), sources.get("ml_last_round")
+        if rounds and last:
+            text += f" (과거 {rounds:,}회 학습 · {last}회까지)"
+        return text
+    if sources.get("selection_mode") == "auto":
+        return "🎲 자동 · 이번 게임은 전부 자동으로 구매"
+    return ""
+
+
 def format_purchase(outcome: PurchaseOutcome) -> str:
     """Discord markdown; numbers are aligned in a code block so they read like a ticket."""
     round_label = f"{outcome.round}회" if outcome.round else "회차 미확인"
+    selection_line = selection_summary(outcome.sources)
     if outcome.status == "ok":
         lines = [f"🎟️ **로또6/45 {round_label} · {len(outcome.games)}게임 구매 완료** ({len(outcome.games) * GAME_PRICE_KRW:,}원)"]
+        lines += [selection_line] if selection_line else []
         lines += format_purchased_games(outcome.games)
         lines.append(f"💰 남은 잔액 **{outcome.balance_krw:,}원**" if outcome.balance_krw is not None else "💰 남은 잔액 확인 불가")
         lines += balance_shortage_lines(outcome.balance_krw)
     elif outcome.status == "dry_run":
-        lines = [f"🧪 **점검 실행 · {round_label} 구매 준비 확인**", "실제 구매는 하지 않았습니다."]
+        lines = [f"🧪 **점검 실행 · {round_label} 구매 준비 확인**"]
+        lines += [selection_line] if selection_line else []
+        lines.append("실제 구매는 하지 않았습니다.")
     elif outcome.status == "unconfirmed":
         lines = [f"⚠️ **구매 결과 미확인 · {round_label}**", "구매가 처리됐을 수 있습니다. 재실행 전에 동행복권 구매 내역을 확인하세요.", "원인: " + explain(outcome.code, outcome.stage), f"진단 코드 `{outcome.code}`"]
     elif outcome.status == "rejected":
@@ -216,21 +237,22 @@ class LottoPurchaser(BalanceReader):
         self.detail = {**self.detail, "round_source": round_source, "dates_source": dates_source}
         return PurchasePlan(balance, round_no, direct, draw_date, limit_date)
 
-    def submit(self, plan: PurchasePlan, games: int, observed: str) -> PurchaseOutcome:
+    def submit(self, plan: PurchasePlan, games: int, observed: str,
+               selection: Selection | None = None) -> PurchaseOutcome:
         """Send the one purchase request. Never retried, here or by a retry wrapper."""
         self.stage = "purchase"
         data = {
             "round": str(plan.round),
             "direct": plan.direct,
             "nBuyAmount": str(GAME_PRICE_KRW * games),
-            "param": json.dumps([{"genType": "0", "arrGameChoiceNum": None, "alpabet": s} for s in SLOTS[:games]]),
+            "param": json.dumps(game_params(games, selection)),
             "ROUND_DRAW_DATE": plan.draw_date,
             "WAMT_PAY_TLMT_END_DT": plan.limit_date,
             "gameCnt": str(games),
             "saleMdaDcd": "10",
         }
         failed = lambda status, code, **kw: PurchaseOutcome(observed, status, self.stage, code, games, **kw)
-        sources = dict(self.detail)
+        sources = {**self.detail, **(selection.detail if selection else {})}
         try:
             # Never retried (here or by with_retry): a lost response may still mean the ticket was bought.
             response = self._request("POST", BUY_URL, data=data, extra_headers={**XHR_HEADERS, "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8"})
@@ -260,7 +282,8 @@ class LottoPurchaser(BalanceReader):
             balance = None  # The purchase itself succeeded; the balance is informational.
         return PurchaseOutcome(observed, "ok", "purchase", "purchase_verified", games, bought_round, bought, balance, sources=sources)
 
-    def buy(self, username: str, password: str, games: int, dry_run: bool = False) -> PurchaseOutcome:
+    def buy(self, username: str, password: str, games: int, dry_run: bool = False,
+            semi_count: int = DEFAULT_SEMI_COUNT) -> PurchaseOutcome:
         now = datetime.now(timezone.utc)
         observed = now.astimezone(KST).isoformat(timespec="seconds")
         failed = lambda status, code, **kw: PurchaseOutcome(observed, status, self.stage, code, games, **kw)
@@ -273,16 +296,19 @@ class LottoPurchaser(BalanceReader):
                           failure.code, remote_message=self.reason, sources=self.detail)
         except Exception as error:
             return failed("error", transport_code(error))
+        # 번호 고르기는 구매 요청 전에 끝난다. 실패하면 자동으로 폴백하고 구매는 계속한다.
+        selection = choose(plan.round, games, semi_count)
+        self.detail = {**self.detail, **selection.detail}
         if dry_run:
-            return PurchaseOutcome(observed, "dry_run", self.stage, "purchase_ready", games, plan.round, sources=dict(self.detail))
-        return self.submit(plan, games, observed)
+            return PurchaseOutcome(observed, "dry_run", self.stage, "purchase_ready", games, plan.round,
+                                   sources=dict(self.detail))
+        return self.submit(plan, games, observed, selection)
 
 
-
-def buy_from_environment(games: int, dry_run: bool = False) -> PurchaseOutcome:
+def buy_from_environment(games: int, dry_run: bool = False, semi_count: int = DEFAULT_SEMI_COUNT) -> PurchaseOutcome:
     username, password = os.environ.get("LOTTO_USERNAME", ""), os.environ.get("LOTTO_PASSWORD", "")
     if not username or not password:
-        return LottoPurchaser(None).buy(username, password, games, dry_run)
+        return LottoPurchaser(None).buy(username, password, games, dry_run, semi_count)
     try:
         import requests
         import Crypto.Cipher.PKCS1_v1_5
@@ -290,7 +316,7 @@ def buy_from_environment(games: int, dry_run: bool = False) -> PurchaseOutcome:
         observed = datetime.now(KST).isoformat(timespec="seconds")
         return PurchaseOutcome(observed, "error", "dependencies", "dependencies_missing", games)
     with requests.Session() as session:
-        return LottoPurchaser(session, encrypt_credentials).buy(username, password, games, dry_run)
+        return LottoPurchaser(session, encrypt_credentials).buy(username, password, games, dry_run, semi_count)
 
 
 DEFAULT_ATTEMPTS = 3  # 최초 1회 + 재시도 2회
@@ -358,13 +384,17 @@ def with_retry(run, *, attempts: int = DEFAULT_ATTEMPTS, delay: float = DEFAULT_
 
 def buy_with_retry(games: int, dry_run: bool = False, *, attempts: int = DEFAULT_ATTEMPTS,
                    delay: float = DEFAULT_RETRY_DELAY, budget: float = RETRY_BUDGET_SECONDS,
-                   attempt=None, sleep=None, clock=None, on_retry=None) -> PurchaseOutcome:
+                   attempt=None, sleep=None, clock=None, on_retry=None,
+                   semi_count: int = DEFAULT_SEMI_COUNT) -> PurchaseOutcome:
     """구매 요청 전 단계에서 실패했을 때만 같은 실행 안에서 다시 시도한다.
 
-    시도마다 새 세션으로 로그인 → 준비 서버 → 회차 확인 → 구매 요청 1회를 처음부터 진행한다.
+    시도마다 새 세션으로 로그인 → 준비 서버 → 회차 확인 → 번호 고르기 → 구매 요청 1회를 처음부터 진행한다.
     구매 요청이 나간 뒤의 결과는 재시도하지 않으므로 중복 구매가 생기지 않는다.
     중간 실패는 ``on_retry``로만 알리고(로그), 최종 결과 하나를 호출자에게 돌려준다.
     """
-    attempt = attempt or buy_from_environment
-    return with_retry(lambda: attempt(games, dry_run), attempts=attempts, delay=delay, budget=budget,
+    if attempt is None:
+        run = lambda: buy_from_environment(games, dry_run, semi_count)  # noqa: E731
+    else:
+        run = lambda: attempt(games, dry_run)  # noqa: E731
+    return with_retry(run, attempts=attempts, delay=delay, budget=budget,
                       sleep=sleep, clock=clock, on_retry=on_retry)
