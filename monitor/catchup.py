@@ -19,7 +19,8 @@ from pathlib import Path
 from .balance import GAME_PRICE_KRW, KST, SHORTAGE_HEADLINE, WEEKLY_GAME_LIMIT, footer_time, shortage_lines
 from .ml import DEFAULT_SEMI_COUNT
 from .purchase import (DEFAULT_ATTEMPTS, DEFAULT_RETRY_DELAY, RETRY_BUDGET_SECONDS, UNAVAILABLE_CODES,
-                       LottoPurchaser, format_purchased_games, selection_summary, transport_code, with_retry)
+                       LottoPurchaser, format_purchased_games, selection_summary, semi_fallback_hint,
+                       transport_code, with_retry)
 from .reasons import explain
 from .selection import choose
 from .live import ReadFailure, encrypt_credentials
@@ -142,6 +143,9 @@ def format_catchup(outcome: CatchupOutcome) -> str:
         if outcome.remote_message:
             lines.append("사유: " + outcome.remote_message.replace("`", "'"))
         lines.append(f"진단 코드 `{outcome.code}`")
+        hint = semi_fallback_hint(outcome.sources)
+        if hint:
+            lines.append(hint)
     else:
         lines = ["🚫 **보충 구매 실패** (구매 요청 전 중단)", "원인: " + explain(outcome.code, outcome.stage),
                  f"단계 `{outcome.stage}` · 진단 코드 `{outcome.code}`"]

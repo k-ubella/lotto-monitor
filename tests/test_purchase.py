@@ -222,6 +222,14 @@ class SemiAutoTests(unittest.TestCase):
         self.assertIn("ML 반자동", format_purchase(outcome))
         self.assertNotIn(BUY_URL, [c.args[1] for c in session.request.call_args_list])
 
+    def test_a_rejected_semi_auto_purchase_offers_the_auto_switch(self):
+        session = purchase_session(response({"result": {"resultMsg": "구매한도 초과", "resultCode": "-1"}}))
+        outcome = buyer(session).buy("example", "example", 1)
+        message = format_purchase(outcome)
+        self.assertIn("구매 거절", message)
+        self.assertIn("buy --auto", message)
+        self.assertNotIn("buy --auto", format_purchase(PurchaseOutcome(outcome.observed_at, "rejected", "purchase", "purchase_rejected", 1, sources={"selection_mode": "auto"})))
+
 
 def outcome(status, code, stage="login_page"):
     return PurchaseOutcome("2026-11-17T08:55:00+09:00", status, stage, code, 1)

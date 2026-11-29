@@ -126,6 +126,13 @@ def selection_summary(sources: dict) -> str:
     return ""
 
 
+def semi_fallback_hint(sources: dict) -> str:
+    """Next step to offer when a 반자동 request was rejected (the site may not accept genType 2)."""
+    if (sources or {}).get("selection_mode") != "semi":
+        return ""
+    return "반자동 형식이 원인이라면 `buy --auto`(또는 `catchup --auto`)로 전환해 다시 실행하면 자동으로 구매합니다."
+
+
 def format_purchase(outcome: PurchaseOutcome) -> str:
     """Discord markdown; numbers are aligned in a code block so they read like a ticket."""
     round_label = f"{outcome.round}회" if outcome.round else "회차 미확인"
@@ -147,6 +154,9 @@ def format_purchase(outcome: PurchaseOutcome) -> str:
         if outcome.remote_message:
             lines.append("사유: " + outcome.remote_message.replace("`", "'"))
         lines.append(f"진단 코드 `{outcome.code}`")
+        hint = semi_fallback_hint(outcome.sources)
+        if hint:
+            lines.append(hint)
     else:
         lines = ["🚫 **구매 실패** (구매 요청 전 중단)", "원인: " + explain(outcome.code, outcome.stage), f"단계 `{outcome.stage}` · 진단 코드 `{outcome.code}`"]
         if outcome.remote_message:
