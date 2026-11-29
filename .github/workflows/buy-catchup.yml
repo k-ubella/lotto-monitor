@@ -1,0 +1,87 @@
+name: Top Up Lotto (Saturday)
+
+on:
+  schedule:
+    # 토 10:15 KST = 토 01:15 UTC. GitHub 혼잡 시 5~6시간 지연될 수 있어, 실제 구매는
+    # 실행 시점의 서울 시각이 토요일 20:00 마감 전인지 코드가 다시 확인한다.
+    - cron: '15 1 * * 6'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: '점검만 하고 실제 구매는 하지 않음'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lotto-records
+  cancel-in-progress: false
+
+jobs:
+  top_up:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-live.txt
+      - name: Fill the round's missing games within the deposit
+        env:
+          LOTTO_USERNAME: ${{ secrets.LOTTO_USERNAME }}
+          LOTTO_PASSWORD: ${{ secrets.LOTTO_PASSWORD }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        # 공개 저장소 로그에는 진단 코드·건수만 남기고 번호·잔액은 Discord로만 보낸다.
+        run: |
+          args=(catchup --records records --diagnostic --notify --record "$RUNNER_TEMP/purchase/rows.csv")
+          if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
+          python -m monitor "${args[@]}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: catchup-rows
+          path: ${{ runner.temp }}/purchase/rows.csv
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # 쓰기 권한은 계정 Secrets가 없는 별도 job에서만 사용한다.
+  record:
+    needs: top_up
+    if: always() && needs.top_up.result != 'cancelled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: write
+    steps:
+      - id: rows
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: catchup-rows
+          path: ${{ runner.temp }}/purchase
+      - uses: actions/checkout@v4
+        if: steps.rows.outcome == 'success'
+        with:
+          ref: main
+      - name: Commit top-up record and stats (no balance)
+        if: steps.rows.outcome == 'success'
+        run: |
+          rows="$RUNNER_TEMP/purchase/rows.csv"
+          mkdir -p records
+          if [ -s records/purchases.csv ]; then tail -n +2 "$rows" >> records/purchases.csv; else cp "$rows" records/purchases.csv; fi
+          python3 -m monitor stats --records records
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add records/
+          git commit -m "Record lotto top-up $(TZ=Asia/Seoul date +%F) [skip ci]"
+          for attempt in 1 2 3; do
+            git push && exit 0
+            git pull --rebase
+          done
+          exit 1
