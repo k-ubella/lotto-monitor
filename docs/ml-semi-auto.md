@@ -68,6 +68,16 @@
 
 공개 Actions 로그에는 이 값들만 남는다. **번호·잔액·계정은 여전히 Discord에만** 보낸다. 테스트가 구매 요청의 번호 문자열이 진단 출력에 없는지 확인한다.
 
+## 고른 번호가 남는 곳
+
+ML이 고른 3개는 사이트가 돌려준 티켓 6개 안에 섞여 있어서 눈으로는 구분할 수 없다. 그래서 요청한 번호를 다음 세 곳에 남긴다.
+
+- `records/purchases.csv`의 **`ml_numbers`** 열: 게임(행)마다 `07 14 21`. 자동 게임·ML 폴백 게임은 빈 값. 기존 6열 뒤에 붙였고 `stats.py`·`winning.py`는 이름으로 읽어 호환된다.
+- **`--json-log`** 출력: `--diagnostic` JSON에 `ml_numbers`(슬롯별), `ml_numbers_summary`를 더한다. 번호가 들어가므로 공개 로그용 `--diagnostic`과 분리해 두었고, 예약 워크플로는 `--diagnostic`만 쓴다.
+- **Discord** 구매 성공 메시지의 `🧠 ML이 고른 번호` 블록: 티켓 블록 아래 슬롯별로 표시한다.
+
+슬롯이 없는 거절·미확인 행은 요청한 모든 게임의 번호를 한 행에 ` / `로 이어 담는다. 자세한 표는 [자동 구매 운영 · 구매 기록](purchase.md#구매-기록)에 있다.
+
 ## 검증
 
 ```bash
@@ -79,5 +89,6 @@ python3 -m monitor buy --dry-run --diagnostic   # 로그인 없이는 credential
 - `tests/test_draws.py`: 공개 API 파싱, 백필 순서·한도·시간 예산·실패 시 보존, 이어지지 않는 회차 거부.
 - `tests/test_selection.py`: 게임별 독립 추출, 폴백, 폴백 사유 비노출, `genType "2"`/`"0"` 파라미터 형태.
 - `tests/test_purchase.py`, `tests/test_catchup.py`: 실제 구매 경로에서 `genType "2"` 전송, 게임별 다른 번호, 히스토리 실패 시 `genType "0"` 전환, `--auto`·`--semi-count`, Discord 줄, 기록의 `반자동` 표시.
+- `tests/test_ml_record.py`: 게임별 ML 번호가 `ml_numbers` 열·`--json-log`·Discord 블록에 남고, 진단 출력에는 남지 않는지, 예전 6열 기록이 열 추가 뒤에도 읽히는지(`record-merge` 포함).
 
 실제 반자동 구매 1회는 아직 실행하지 않았다(계정 Secrets는 Actions에만 있다). 첫 평일 실행(월 08:55 KST)에서 Discord 메시지의 모드와 공개 로그의 `selection_mode`로 확인한다.

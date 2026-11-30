@@ -28,6 +28,8 @@ def main(argv: list[str] | None = None) -> int:
     buy = commands.add_parser("buy", help="로또6/45 자동번호 구매 (시도당 구매 요청 1회, 구매 전 실패만 재시도)")
     buy.add_argument("--games", type=int, default=1, choices=range(1, 6), help="구매할 게임 수 1~5 (기본 1)")
     buy.add_argument("--dry-run", action="store_true", help="로그인·회차 확인까지만 하고 구매 요청은 보내지 않음")
+    buy.add_argument("--json-log", action="store_true",
+                     help="ML이 고른 번호까지 담은 JSON 로그를 출력 (로컬·비공개 기록용)")
     buy.add_argument("--diagnostic", action="store_true", help="번호·잔액 없이 단계·진단 코드만 출력")
     buy.add_argument("--notify", action="store_true", help="결과를 Discord로 전송 (성공 시 번호·잔액 포함)")
     buy.add_argument("--record", type=Path, help="구매 요청을 보낸 경우 회차·번호를 CSV에 추가 (잔액 제외)")
@@ -37,6 +39,8 @@ def main(argv: list[str] | None = None) -> int:
     top_up = commands.add_parser("catchup", help="토요일 보충 구매: 이번 회차 5게임 한도까지 예치금 범위에서 채움")
     top_up.add_argument("--records", type=Path, default=Path("records"), help="구매 기록 폴더 또는 CSV (기본 records)")
     top_up.add_argument("--dry-run", action="store_true", help="잔액·회차·부족 수량까지 확인하고 구매 요청은 보내지 않음")
+    top_up.add_argument("--json-log", action="store_true",
+                        help="ML이 고른 번호까지 담은 JSON 로그를 출력 (로컬·비공개 기록용)")
     top_up.add_argument("--diagnostic", action="store_true", help="번호·잔액 없이 단계·진단 코드·건수만 출력")
     top_up.add_argument("--notify", action="store_true", help="결과를 Discord로 전송 (성공 시 번호·잔액 포함)")
     top_up.add_argument("--record", type=Path, help="구매 요청을 보낸 경우 회차·번호를 CSV에 추가 (잔액 제외)")
@@ -52,6 +56,9 @@ def main(argv: list[str] | None = None) -> int:
     stats = commands.add_parser("stats", help="records/의 구매·당첨 기록으로 통계 생성")
     stats.add_argument("--records", type=Path, default=Path("records"), help="기록 폴더 (기본 records)")
     stats.add_argument("--output", type=Path, help="Markdown 출력 경로 (기본 records/STATS.md)")
+    merge = commands.add_parser("record-merge", help="구매 실행이 남긴 기록 CSV를 purchases.csv에 합침 (열 변경 호환)")
+    merge.add_argument("rows", type=Path, help="구매 job이 --record로 만든 CSV")
+    merge.add_argument("--records", type=Path, default=Path("records"), help="기록 폴더 또는 CSV (기본 records)")
     commands.add_parser("notify-test", help="실제 계정·금액 없는 고정 Discord 테스트 메시지 전송")
     args = parser.parse_args(argv)
     try:
@@ -76,7 +83,10 @@ def main(argv: list[str] | None = None) -> int:
                                      semi_count=0 if args.auto else args.semi_count)
             if args.record is not None:
                 append_records(args.record, outcome)
-            print(outcome.diagnostic() if args.diagnostic else format_purchase(outcome))
+            if args.json_log:
+                print(outcome.json_log())
+            else:
+                print(outcome.diagnostic() if args.diagnostic else format_purchase(outcome))
             if args.notify:
                 from .discord import send_message
                 delivery = send_message(os.environ.get("DISCORD_WEBHOOK_URL", ""), format_purchase(outcome))
@@ -101,7 +111,10 @@ def main(argv: list[str] | None = None) -> int:
                                          semi_count=0 if args.auto else args.semi_count)
             if args.record is not None:
                 append_records(args.record, outcome)
-            print(outcome.diagnostic() if args.diagnostic else format_catchup(outcome))
+            if args.json_log:
+                print(outcome.json_log())
+            else:
+                print(outcome.diagnostic() if args.diagnostic else format_catchup(outcome))
             if args.notify:
                 from .discord import send_message
                 delivery = send_message(os.environ.get("DISCORD_WEBHOOK_URL", ""), format_catchup(outcome))
@@ -129,6 +142,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "stats":
             from .stats import format_stats_summary, write_stats
             print(format_stats_summary(write_stats(args.records, args.output)))
+            return 0
+        if args.command == "record-merge":
+            from .purchase import merge_record_files, record_path
+            print(json.dumps({"merged": merge_record_files(record_path(args.records), args.rows)}))
             return 0
         if args.command == "live":
             from .live import read_account

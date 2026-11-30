@@ -5,8 +5,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+import csv
 import json
 import os
+from pathlib import Path
 import re
 import time
 
@@ -14,7 +16,7 @@ from .balance import KST, GAME_PRICE_KRW, WEEKLY_GAME_LIMIT, footer_time as _foo
 from .balance import shortage_lines as balance_shortage_lines
 from .ml import DEFAULT_SEMI_COUNT
 from .reasons import explain
-from .selection import Selection, choose, game_params
+from .selection import Selection, choose, format_numbers, game_params
 from .live import BalanceReader, ReadFailure, encrypt_credentials, transport_code
 
 
@@ -26,6 +28,7 @@ BUY_URL = GAME_ORIGIN + "/olotto/game/execBuy.do"
 ROUND_API = "/lt645/selectThsLt645Info.do"
 SLOTS = "ABCDE"
 SLOT_LIMIT = WEEKLY_GAME_LIMIT  # 인터넷 구매는 회차당 5게임(5,000원)까지
+RECORD_NAME = "purchases.csv"
 MODES = {"1": "수동", "2": "반자동", "3": "자동"}
 # A failure that says "come back later" rather than "this request is wrong": retried as `unavailable`.
 UNAVAILABLE_CODES = frozenset({
@@ -43,6 +46,24 @@ class Game:
     mode: str
     numbers: tuple[int, ...]
 
+
+def record_path(records) -> Path:
+    """The purchase log for a records folder, or the CSV path itself."""
+    path = Path(records)
+    if path.is_dir() or (not path.exists() and path.suffix != ".csv"):
+        return path / RECORD_NAME
+    return path
+
+
+def ml_picks(ml_numbers: tuple[tuple[int, ...], ...]) -> list[tuple[str, tuple[int, ...]]]:
+    """(slot, numbers) for each game whose numbers the ML fixed, in request order."""
+    return [(SLOTS[index], numbers) for index, numbers in enumerate(ml_numbers or ())
+            if numbers and index < len(SLOTS)]
+
+
+def ml_summary(ml_numbers: tuple[tuple[int, ...], ...]) -> str:
+    """Every game's fixed numbers on one line: `07 14 21 / 03 19 44`."""
+    return " / ".join(format_numbers(numbers) for _, numbers in ml_picks(ml_numbers))
 
 def parse_game(value: object) -> Game:
     """Parse "A|01|02|04|27|39|443": the last field carries the mode code after the number."""
@@ -88,15 +109,38 @@ class PurchaseOutcome:
     balance_krw: int | None = None
     remote_message: str | None = None
     sources: dict = field(default_factory=dict)
+    # 게임별로 ML이 고정해 요청한 번호(반자동일 때만, 요청 순서 = 슬롯 순서).
+    ml_numbers: tuple[tuple[int, ...], ...] = field(default=())
 
     @property
     def ok(self) -> bool:
         return self.status in ("ok", "dry_run")
 
+    def fields(self) -> dict:
+        return {"status": self.status, "stage": self.stage, "code": self.code,
+                "requested": self.requested, "purchased": len(self.games), **self.sources}
+
     def diagnostic(self) -> str:
         # Numbers, balance, account and remote text stay out of (public) Actions logs.
-        return json.dumps({"status": self.status, "stage": self.stage, "code": self.code,
-                           "requested": self.requested, "purchased": len(self.games), **self.sources})
+        return json.dumps(self.fields())
+
+    def json_log(self) -> str:
+        """JSON run log that also keeps the numbers the ML fixed (local and record use only).
+
+        `--diagnostic` is printed to a public Actions log by the scheduled workflows, so it
+        stays number-free; this log is what a local run prints with `--json-log`.
+        """
+        return json_log_with_numbers(self.fields(), self.ml_numbers)
+
+
+def json_log_with_numbers(fields: dict, ml_numbers: tuple[tuple[int, ...], ...]) -> str:
+    """`fields` plus the ML-fixed numbers per slot and a one-line summary."""
+    data = dict(fields)
+    picks = ml_picks(ml_numbers)
+    if picks:
+        data["ml_numbers"] = {slot: format_numbers(numbers) for slot, numbers in picks}
+        data["ml_numbers_summary"] = ml_summary(ml_numbers)
+    return json.dumps(data)
 
 
 def _footer(outcome: PurchaseOutcome) -> str:
@@ -107,6 +151,21 @@ def format_purchased_games(games: tuple[Game, ...]) -> list[str]:
     """Numbers in a code block so they line up like a printed ticket."""
     lines = ["```"]
     lines += [f"{g.slot}  {g.mode}  " + "  ".join(f"{n:02d}" for n in g.numbers) for g in games]
+    lines.append("```")
+    return lines
+
+
+def format_ml_picks(ml_numbers: tuple[tuple[int, ...], ...], status: str) -> list[str]:
+    """The numbers the ML fixed for each 반자동 game, as a second ticket-shaped block.
+
+    Only a completed purchase shows them: a 점검 실행 bought nothing, and the run log
+    (`--json-log`) keeps the planned numbers without posting them to Discord.
+    """
+    picks = ml_picks(ml_numbers)
+    if not picks or status != "ok":
+        return []
+    lines = ["🧠 ML이 고른 번호", "```"]
+    lines += [f"{slot}  {format_numbers(numbers)}" for slot, numbers in picks]
     lines.append("```")
     return lines
 
@@ -141,6 +200,7 @@ def format_purchase(outcome: PurchaseOutcome) -> str:
         lines = [f"🎟️ **로또6/45 {round_label} · {len(outcome.games)}게임 구매 완료** ({len(outcome.games) * GAME_PRICE_KRW:,}원)"]
         lines += [selection_line] if selection_line else []
         lines += format_purchased_games(outcome.games)
+        lines += format_ml_picks(outcome.ml_numbers, outcome.status)
         lines.append(f"💰 남은 잔액 **{outcome.balance_krw:,}원**" if outcome.balance_krw is not None else "💰 남은 잔액 확인 불가")
         lines += balance_shortage_lines(outcome.balance_krw)
     elif outcome.status == "dry_run":
@@ -165,34 +225,75 @@ def format_purchase(outcome: PurchaseOutcome) -> str:
     return "\n".join(lines)
 
 
-RECORD_FIELDS = ["purchased_at", "round", "status", "slot", "mode", "numbers"]
+RECORD_FIELDS = ["purchased_at", "round", "status", "slot", "mode", "numbers", "ml_numbers"]
 
 
 def record_rows(outcome: PurchaseOutcome) -> list[dict]:
-    """Rows for the public purchase log: no balance, account or site message."""
+    """Rows for the public purchase log: no balance, account or site message.
+
+    `ml_numbers` is the part of each game the ML fixed (empty for a 자동 game). A
+    rejected or unconfirmed row has no slot, so its `ml_numbers` keeps every game's
+    picks in request order, separated by ` / `.
+    """
     if outcome.status not in ("ok", "rejected", "unconfirmed"):
         return []  # No purchase request was sent.
     base = {"purchased_at": outcome.observed_at, "round": outcome.round or "", "status": outcome.status}
     if not outcome.games:
-        return [{**base, "slot": "", "mode": "", "numbers": ""}]
-    return [{**base, "slot": g.slot, "mode": g.mode, "numbers": " ".join(f"{n:02d}" for n in g.numbers)} for g in outcome.games]
+        return [{**base, "slot": "", "mode": "", "numbers": "",
+                 "ml_numbers": ml_summary(outcome.ml_numbers)}]
+    by_slot = dict(ml_picks(outcome.ml_numbers))
+    rows = []
+    for index, game in enumerate(outcome.games):
+        fixed = by_slot.get(game.slot)
+        if not fixed and index < len(outcome.ml_numbers):
+            fixed = outcome.ml_numbers[index]
+        rows.append({**base, "slot": game.slot, "mode": game.mode,
+                     "numbers": format_numbers(game.numbers),
+                     "ml_numbers": format_numbers(fixed or ())})
+    return rows
 
 
-def append_records(path, outcome: PurchaseOutcome) -> int:
-    import csv
-    from pathlib import Path
-    rows = record_rows(outcome)
+def _record_row(row: dict) -> dict:
+    """One row in the current columns; a row recorded before `ml_numbers` existed gets ""."""
+    return {name: (row.get(name) or "") for name in RECORD_FIELDS}
+
+
+def read_record_rows(path) -> list[dict]:
+    """Rows of a purchase log, whether its header already has `ml_numbers` or not."""
+    path = Path(path)
+    if not path.exists() or path.stat().st_size == 0:
+        return []
+    with path.open(encoding="utf-8", newline="") as handle:
+        return [_record_row(row) for row in csv.DictReader(handle)]
+
+
+def merge_records(path, rows) -> int:
+    """Add rows to the purchase log under the current header, rewriting it when it changed.
+
+    The log is appended to by the `record` job of each workflow, so rows written before a
+    column was added and rows written after it meet in one file. Rewriting to
+    `RECORD_FIELDS` keeps every row readable by `stats.py` and `winning.py`.
+    """
+    rows = [_record_row(row) for row in rows]
     if not rows:
         return 0
     path = Path(path)
-    new = not path.exists() or path.stat().st_size == 0
+    merged = read_record_rows(path) + rows
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8", newline="") as handle:
+    with path.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=RECORD_FIELDS)
-        if new:
-            writer.writeheader()
-        writer.writerows(rows)
+        writer.writeheader()
+        writer.writerows(merged)
     return len(rows)
+
+
+def append_records(path, outcome: PurchaseOutcome) -> int:
+    return merge_records(path, record_rows(outcome))
+
+
+def merge_record_files(target, source) -> int:
+    """`record-merge`: add the CSV a purchase run wrote to the committed purchase log."""
+    return merge_records(target, read_record_rows(source))
 
 
 @dataclass(frozen=True)
@@ -261,7 +362,8 @@ class LottoPurchaser(BalanceReader):
             "gameCnt": str(games),
             "saleMdaDcd": "10",
         }
-        failed = lambda status, code, **kw: PurchaseOutcome(observed, status, self.stage, code, games, **kw)
+        failed = lambda status, code, **kw: PurchaseOutcome(observed, status, self.stage, code, games,
+                                                            ml_numbers=selection.tickets if selection else (), **kw)
         sources = {**self.detail, **(selection.detail if selection else {})}
         try:
             # Never retried (here or by with_retry): a lost response may still mean the ticket was bought.
@@ -290,7 +392,8 @@ class LottoPurchaser(BalanceReader):
             balance = self.read_balance()
         except Exception:
             balance = None  # The purchase itself succeeded; the balance is informational.
-        return PurchaseOutcome(observed, "ok", "purchase", "purchase_verified", games, bought_round, bought, balance, sources=sources)
+        return PurchaseOutcome(observed, "ok", "purchase", "purchase_verified", games, bought_round, bought, balance,
+                               sources=sources, ml_numbers=selection.tickets if selection else ())
 
     def buy(self, username: str, password: str, games: int, dry_run: bool = False,
             semi_count: int = DEFAULT_SEMI_COUNT) -> PurchaseOutcome:
@@ -311,7 +414,7 @@ class LottoPurchaser(BalanceReader):
         self.detail = {**self.detail, **selection.detail}
         if dry_run:
             return PurchaseOutcome(observed, "dry_run", self.stage, "purchase_ready", games, plan.round,
-                                   sources=dict(self.detail))
+                                   sources=dict(self.detail), ml_numbers=selection.tickets)
         return self.submit(plan, games, observed, selection)
 
 

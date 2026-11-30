@@ -146,7 +146,8 @@ jobs:
 ```
 
 `permissions: contents: read`인 `top_up` job은 계정 Secrets로만 네트워크를 쓰고, 기록 커밋은 Secrets가 없는
-`record` job이 `contents: write`로 수행한다. 평일 구매 워크플로와 같은 구조다.
+`record` job이 `contents: write`로 수행한다. 평일 구매 워크플로와 같은 구조다. 기록은 평일 구매와 같은 열을 쓰며,
+ML이 고른 번호는 `ml_numbers` 열에 남는다([구매 기록](purchase.md#구매-기록)).
 
 ## 검증 상태
 

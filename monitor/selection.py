@@ -37,6 +37,11 @@ class Selection:
         return self.tickets[index] if 0 <= index < len(self.tickets) else ()
 
 
+def format_numbers(numbers: tuple[int, ...]) -> str:
+    """Numbers zero-padded and space-separated, the same shape `records/purchases.csv` uses."""
+    return " ".join(f"{n:02d}" for n in numbers)
+
+
 def failure_code(error: Exception) -> str:
     """A short diagnostic token for a fallback, never the exception text itself."""
     if isinstance(error, ml.HistoryError):
@@ -82,4 +87,4 @@ def game_params(games: int, selection: Selection | None) -> list[dict]:
     return params
 
 
-__all__ = ["AUTO", "SEMI", "Selection", "choose", "failure_code", "game_params"]
+__all__ = ["AUTO", "SEMI", "Selection", "choose", "failure_code", "format_numbers", "game_params"]

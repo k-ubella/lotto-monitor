@@ -14,19 +14,17 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import json
 import os
-from pathlib import Path
 
 from .balance import GAME_PRICE_KRW, KST, SHORTAGE_HEADLINE, WEEKLY_GAME_LIMIT, footer_time, shortage_lines
 from .ml import DEFAULT_SEMI_COUNT
 from .purchase import (DEFAULT_ATTEMPTS, DEFAULT_RETRY_DELAY, RETRY_BUDGET_SECONDS, UNAVAILABLE_CODES,
-                       LottoPurchaser, format_purchased_games, selection_summary, semi_fallback_hint,
-                       transport_code, with_retry)
+                       LottoPurchaser, format_ml_picks, format_purchased_games, json_log_with_numbers,
+                       record_path, selection_summary, semi_fallback_hint, transport_code, with_retry)
 from .reasons import explain
 from .selection import choose
 from .live import ReadFailure, encrypt_credentials
 
 SALES_CLOSE_HOUR = 20  # 동행복권 인터넷 판매는 토요일 20:00 KST에 마감한다.
-RECORD_NAME = "purchases.csv"
 
 
 @dataclass(frozen=True)
@@ -43,29 +41,33 @@ class CatchupOutcome:
     balance_krw: int | None = None
     remote_message: str | None = None
     sources: dict = field(default_factory=dict)
+    # 게임별로 ML이 고정해 요청한 번호(반자동일 때만, 요청 순서 = 슬롯 순서).
+    ml_numbers: tuple = field(default=())
 
     @property
     def ok(self) -> bool:
         # Nothing to top up, or no deposit to buy with, is a normal ending — not a failure.
         return self.status in ("ok", "dry_run", "skipped", "insufficient")
 
+    def fields(self) -> dict:
+        return {"status": self.status, "stage": self.stage, "code": self.code,
+                "round": self.round, "purchased_in_round": self.purchased_in_round,
+                "missing": self.missing, "requested": self.requested,
+                "purchased": len(self.games), **self.sources}
+
     def diagnostic(self) -> str:
         # Counts and codes only: no numbers, balance, account or site message.
-        return json.dumps({"status": self.status, "stage": self.stage, "code": self.code,
-                           "round": self.round, "purchased_in_round": self.purchased_in_round,
-                           "missing": self.missing, "requested": self.requested,
-                           "purchased": len(self.games), **self.sources})
+        return json.dumps(self.fields())
+
+    def json_log(self) -> str:
+        """JSON run log that also keeps the numbers the ML fixed (local and record use only)."""
+        return json_log_with_numbers(self.fields(), self.ml_numbers)
 
 
 def saturday_window_open(now: datetime) -> bool:
     """True only on Saturday before the sales cut-off, when a top-up still belongs to this round."""
     local = now.astimezone(KST)
     return local.weekday() == 5 and local.hour < SALES_CLOSE_HOUR
-
-
-def record_path(records) -> Path:
-    path = Path(records)
-    return path / RECORD_NAME if path.is_dir() else path
 
 
 def round_tickets(records, round_no: int) -> tuple[int, int]:
@@ -109,6 +111,7 @@ def format_catchup(outcome: CatchupOutcome) -> str:
         lines = [f"🛟 **로또6/45 {round_label} · 토요일 보충 {len(outcome.games)}게임 구매 완료** ({len(outcome.games) * GAME_PRICE_KRW:,}원)"]
         lines += [selection_line] if selection_line else []
         lines += format_purchased_games(outcome.games)
+        lines += format_ml_picks(outcome.ml_numbers, outcome.status)
         lines.append(f"이번 회차 {total}/{WEEKLY_GAME_LIMIT}게임")
         lines.append(f"💰 남은 잔액 **{outcome.balance_krw:,}원**" if outcome.balance_krw is not None else "💰 남은 잔액 확인 불가")
         lines += shortage_lines(outcome.balance_krw)
@@ -178,7 +181,8 @@ def catchup(purchaser: LottoPurchaser, username: str, password: str, records, dr
     selection = choose(plan.round, buy_count, semi_count) if buy_count else None
     counts = {"round": plan.round, "purchased_in_round": bought, "missing": missing,
               "requested": buy_count, "balance_krw": plan.balance_krw,
-              "sources": {**purchaser.detail, **(selection.detail if selection else {})}}
+              "sources": {**purchaser.detail, **(selection.detail if selection else {})},
+              "ml_numbers": tuple(selection.tickets) if selection else ()}
     if code != "top_up":
         return done("skipped" if code != "deposit_short" else "insufficient", code, **counts)
     if dry_run:
@@ -187,7 +191,8 @@ def catchup(purchaser: LottoPurchaser, username: str, password: str, records, dr
     return CatchupOutcome(result.observed_at, result.status, result.stage, result.code,
                           round=result.round or plan.round, purchased_in_round=bought, missing=missing,
                           requested=buy_count, games=result.games, balance_krw=result.balance_krw,
-                          remote_message=result.remote_message, sources=result.sources)
+                          remote_message=result.remote_message, sources=result.sources,
+                          ml_numbers=result.ml_numbers)
 
 
 def catchup_from_environment(records, dry_run: bool = False, semi_count: int = DEFAULT_SEMI_COUNT) -> CatchupOutcome:

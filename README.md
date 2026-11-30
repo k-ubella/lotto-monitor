@@ -70,7 +70,7 @@ python3 -m monitor buy --games 1 --dry-run --diagnostic   # 로그인·회차 �
 python3 -m monitor buy --games 1 --diagnostic --notify    # 실제 구매 후 Discord 알림
 ```
 
-`LOTTO_USERNAME`, `LOTTO_PASSWORD` 환경 변수로 로그인한 뒤 구매 서버 준비 → 회차 확인 → 번호 고르기 → 구매 요청 1회를 보냅니다. 구매 요청 자체는 시도당 1회이며 재시도하지 않습니다. 대신 로그인·세션·회차 조회처럼 **구매 요청 전 단계**에서 일시적으로 실패하면 60초 간격으로 최대 2회(총 3회) 같은 실행 안에서 다시 시도합니다. 구매 요청이 나간 뒤의 결과(`unconfirmed`·`rejected`)는 재시도하지 않으므로 중복 구매가 생기지 않습니다. 응답이 끊기면 `unconfirmed`로 끝나며 이미 구매됐을 수 있으므로 구매 내역을 확인한 뒤 재실행하세요. 성공 시 번호와 잔액은 Discord 메시지에만 포함하고, `--diagnostic` 로그에는 단계·진단 코드·게임 수만 남깁니다. `--record 파일`을 주면 구매 요청을 보낸 실행의 회차·번호를 CSV에 추가합니다(잔액 제외). 워크플로는 이를 [`records/purchases.csv`](records/purchases.csv)에 커밋합니다. 2026년 10월 9일 실제 계정으로 점검 실행과 1게임 구매를 확인했습니다. 자세한 내용은 [자동 구매 운영](docs/purchase.md)을 확인하세요.
+`LOTTO_USERNAME`, `LOTTO_PASSWORD` 환경 변수로 로그인한 뒤 구매 서버 준비 → 회차 확인 → 번호 고르기 → 구매 요청 1회를 보냅니다. 구매 요청 자체는 시도당 1회이며 재시도하지 않습니다. 대신 로그인·세션·회차 조회처럼 **구매 요청 전 단계**에서 일시적으로 실패하면 60초 간격으로 최대 2회(총 3회) 같은 실행 안에서 다시 시도합니다. 구매 요청이 나간 뒤의 결과(`unconfirmed`·`rejected`)는 재시도하지 않으므로 중복 구매가 생기지 않습니다. 응답이 끊기면 `unconfirmed`로 끝나며 이미 구매됐을 수 있으므로 구매 내역을 확인한 뒤 재실행하세요. 성공 시 번호와 잔액은 Discord 메시지에만 포함하고, `--diagnostic` 로그에는 단계·진단 코드·게임 수만 남깁니다. `--record 파일`을 주면 구매 요청을 보낸 실행의 회차·번호·ML 고정 번호를 CSV에 추가합니다(잔액 제외). 워크플로는 이를 [`records/purchases.csv`](records/purchases.csv)에 커밋합니다. 2026년 10월 9일 실제 계정으로 점검 실행과 1게임 구매를 확인했습니다. 자세한 내용은 [자동 구매 운영](docs/purchase.md)을 확인하세요.
 
 ### 번호 고르기 (ML 반자동)
 
@@ -80,9 +80,10 @@ python3 -m monitor buy --games 1 --diagnostic --notify    # 실제 구매 후 Di
 python3 -m monitor buy --games 1 --dry-run --diagnostic          # 기본: ML 반자동 3개 고정
 python3 -m monitor buy --games 1 --semi-count 2 --diagnostic     # 고정 2개
 python3 -m monitor buy --games 1 --auto --diagnostic             # 전부 자동(예전 방식)
+python3 -m monitor buy --games 1 --dry-run --json-log            # ML이 고른 번호까지 담은 JSON 로그(로컬용)
 ```
 
-히스토리 조회·학습이 실패하면 그 실행은 자동(`genType "0"`)으로 폴백하고 구매는 계속합니다. 과거 회차는 [`monitor/data/draws.json`](monitor/data/draws.json)(1~1252회)에 있고, 그 뒤 회차는 동행복권 공개 API(로그인 없음)로 채웁니다. 모델·요청 규격·폴백 사유는 [ML 반자동 번호 고르기](docs/ml-semi-auto.md)에 정리했습니다.
+히스토리 조회·학습이 실패하면 그 실행은 자동(`genType "0"`)으로 폴백하고 구매는 계속합니다. 과거 회차는 [`monitor/data/draws.json`](monitor/data/draws.json)(1~1252회)에 있고, 그 뒤 회차는 동행복권 공개 API(로그인 없음)로 채웁니다. ML이 고른 번호는 `records/purchases.csv`의 `ml_numbers` 열, `--json-log` 출력, Discord 구매 알림의 `🧠 ML이 고른 번호` 블록에 남습니다(`--diagnostic` 공개 로그에는 남기지 않습니다). 모델·요청 규격·폴백 사유는 [ML 반자동 번호 고르기](docs/ml-semi-auto.md)에 정리했습니다.
 
 ## 잔액 경고
 
