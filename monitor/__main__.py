@@ -13,6 +13,24 @@ from .balance import BalanceResult, format_notification
 from .records import append_result, read_results
 
 
+def experiment_line(records: Path, round_no: int | None = None) -> str:
+    """ML 실험 일지를 지금 기록에 맞추고, 물어본 회차의 한 줄(없으면 빈 문자열)을 돌려준다.
+
+    실험 일지는 부가 기록이므로 실패해도 구매·당첨 기록 처리를 막지 않는다. 숫자 없이
+    예외 이름만 stderr에 남긴다.
+    """
+    try:
+        from .ml_experiment import refresh, round_line
+        document, _report = refresh(records)
+    except Exception as error:  # noqa: BLE001 — 실험 일지 실패가 본 작업을 막으면 안 된다.
+        print(f"ML 실험 일지 갱신 실패: {type(error).__name__}", file=sys.stderr)
+        return ""
+    if round_no is None:
+        return ""
+    entry = next((item for item in document.get("rounds", []) if item.get("round") == int(round_no)), None)
+    return round_line(entry) if entry else ""
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="모의 JSON 결과와 로컬 기록을 확인합니다.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -56,6 +74,12 @@ def main(argv: list[str] | None = None) -> int:
     stats = commands.add_parser("stats", help="records/의 구매·당첨 기록으로 통계 생성")
     stats.add_argument("--records", type=Path, default=Path("records"), help="기록 폴더 (기본 records)")
     stats.add_argument("--output", type=Path, help="Markdown 출력 경로 (기본 records/STATS.md)")
+    experiment = commands.add_parser("ml-experiment", help="ML Top 10·20 가상 예측 실험 일지 갱신")
+    experiment.add_argument("--records", type=Path, default=Path("records"), help="기록 폴더 (기본 records)")
+    experiment.add_argument("--output", type=Path, help="JSON 출력 경로 (기본 records/ml_experiment.json)")
+    experiment.add_argument("--backfill", type=int, default=0,
+                            help="최근 N회차를 직전 자료만으로 백테스트해 채움 (예: 30)")
+    experiment.add_argument("--json", action="store_true", help="요약과 바뀐 항목을 JSON으로 출력")
     merge = commands.add_parser("record-merge", help="구매 실행이 남긴 기록 CSV를 purchases.csv에 합침 (열 변경 호환)")
     merge.add_argument("rows", type=Path, help="구매 job이 --record로 만든 CSV")
     merge.add_argument("--records", type=Path, default=Path("records"), help="기록 폴더 또는 CSV (기본 records)")
@@ -129,8 +153,13 @@ def main(argv: list[str] | None = None) -> int:
             if args.save and outcome.status == "ok":
                 from .stats import format_stats_summary, write_stats
                 save_check(args.records, outcome)
+                # 당첨번호가 기록된 뒤에야 그 회차의 적중 수를 셀 수 있다.
+                line = experiment_line(args.records, outcome.round)
                 head, footer = message.rsplit("\n", 1)
-                message = f"{head}\n{format_stats_summary(write_stats(args.records))}\n{footer}"
+                stats_line = format_stats_summary(write_stats(args.records))
+                if line and len(message) + len(line) < 1900:  # Discord 메시지 상한 안에서만 덧붙인다.
+                    stats_line = f"{stats_line}\n{line}"
+                message = f"{head}\n{stats_line}\n{footer}"
             print(outcome.diagnostic() if args.diagnostic else message)
             if args.notify and outcome.status != "already_recorded":
                 from .discord import send_message
@@ -142,6 +171,19 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "stats":
             from .stats import format_stats_summary, write_stats
             print(format_stats_summary(write_stats(args.records, args.output)))
+            # 구매·당첨 기록을 커밋하는 job이 부르는 명령이라, 여기서 실험 일지도 따라 갱신한다.
+            experiment_line(args.records)
+            return 0
+        if args.command == "ml-experiment":
+            from .ml_experiment import format_summary, refresh
+            documents, report = refresh(args.records, path=args.output or args.records / "ml_experiment.json",
+                                        backfill=args.backfill)
+            if args.json:
+                print(json.dumps({"created": report["created"], "settled": report["settled"],
+                                  "backfilled": report["backfilled"], "summary": documents["summary"]},
+                                 ensure_ascii=False))
+            else:
+                print(format_summary(documents))
             return 0
         if args.command == "record-merge":
             from .purchase import merge_record_files, record_path

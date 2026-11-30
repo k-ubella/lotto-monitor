@@ -92,3 +92,9 @@ python3 -m monitor buy --dry-run --diagnostic   # 로그인 없이는 credential
 - `tests/test_ml_record.py`: 게임별 ML 번호가 `ml_numbers` 열·`--json-log`·Discord 블록에 남고, 진단 출력에는 남지 않는지, 예전 6열 기록이 열 추가 뒤에도 읽히는지(`record-merge` 포함).
 
 실제 반자동 구매 1회는 아직 실행하지 않았다(계정 Secrets는 Actions에만 있다). 첫 평일 실행(월 08:55 KST)에서 Discord 메시지의 모드와 공개 로그의 `selection_mode`로 확인한다.
+
+## 가상 예측 실험 일지
+
+점수 상위 10개·20개를 사지 않고 기록만 해서 무작위 기댓값(1.33개 / 2.67개)과 비교하는 실험은
+[ML 실험 일지](ml-experiment.md)에 정리했다. `records/ml_experiment.json`에 회차별로 쌓이고,
+`python3 -m monitor stats`·`check --save`가 부를 때 함께 갱신된다.

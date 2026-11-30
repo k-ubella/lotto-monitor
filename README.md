@@ -85,6 +85,17 @@ python3 -m monitor buy --games 1 --dry-run --json-log            # ML이 고른 
 
 히스토리 조회·학습이 실패하면 그 실행은 자동(`genType "0"`)으로 폴백하고 구매는 계속합니다. 과거 회차는 [`monitor/data/draws.json`](monitor/data/draws.json)(1~1252회)에 있고, 그 뒤 회차는 동행복권 공개 API(로그인 없음)로 채웁니다. ML이 고른 번호는 `records/purchases.csv`의 `ml_numbers` 열, `--json-log` 출력, Discord 구매 알림의 `🧠 ML이 고른 번호` 블록에 남습니다(`--diagnostic` 공개 로그에는 남기지 않습니다). 모델·요청 규격·폴백 사유는 [ML 반자동 번호 고르기](docs/ml-semi-auto.md)에 정리했습니다.
 
+### 실험 일지 (가상 Top 10·20 적중)
+
+사지 않는 **ML 점수 상위 10개·20개**를 회차마다 기록하고 추첨 뒤 몇 개 맞았는지 셉니다. 45개 중 6개가 나오므로 10개를 찍으면 평균 1.33개, 20개면 2.67개가 기대값입니다. 실제 반자동 구매도 ML이 고정한 번호와 자동으로 채워진 번호를 나눠 적중을 셉니다. 결과는 [`records/ml_experiment.json`](records/ml_experiment.json)에 쌓이고 `tools.openhuman.kr/lotto-lab/` 그래프가 이 파일을 읽습니다.
+
+```bash
+python3 -m monitor ml-experiment --backfill 30    # 최근 30회차를 직전 자료만으로 백테스트
+python3 -m monitor ml-experiment --json           # 바뀐 회차와 요약
+```
+
+예측은 언제나 그 회차 **직전까지**의 당첨번호로만 학습합니다(누수 없음). `python3 -m monitor stats`(구매 기록 커밋 job)와 `check --save`(토요일 당첨 확인)가 이미 부르는 경로에서 실험 일지도 함께 갱신되므로 워크플로를 고칠 필요가 없습니다. 자세한 규칙은 [ML 실험 일지](docs/ml-experiment.md)에 있습니다.
+
 ## 잔액 경고
 
 주간 잔액 알림(`Balance Notification (Saturday)`)과 평일 구매 알림은 잔액이 5,000원 미만이면 `⚠️ 예치금 부족 — 충전 필요`와 충전할 금액을 함께 보여 줍니다.
