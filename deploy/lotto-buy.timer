@@ -1,0 +1,10 @@
+[Unit]
+Description=로또 1게임 구매 (평일 08:55 KST)
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 08:55:00 Asia/Seoul
+AccuracySec=1min
+Unit=lotto@buy.service
+
+[Install]
+WantedBy=timers.target

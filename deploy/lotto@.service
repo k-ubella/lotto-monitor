@@ -1,0 +1,11 @@
+[Unit]
+Description=lotto-monitor %i
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=ubuntu
+WorkingDirectory=/home/ubuntu/lotto-monitor
+ExecStart=/home/ubuntu/lotto-monitor/bin/run-job.sh %i
+TimeoutStartSec=15min

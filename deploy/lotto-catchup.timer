@@ -1,0 +1,10 @@
+[Unit]
+Description=로또 보충 구매 (토 10:15 KST)
+
+[Timer]
+OnCalendar=Sat *-*-* 10:15:00 Asia/Seoul
+AccuracySec=1min
+Unit=lotto@catchup.service
+
+[Install]
+WantedBy=timers.target

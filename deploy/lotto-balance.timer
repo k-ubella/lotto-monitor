@@ -1,0 +1,10 @@
+[Unit]
+Description=로또 잔액 알림 (토 09:00 KST)
+
+[Timer]
+OnCalendar=Sat *-*-* 09:00:00 Asia/Seoul
+AccuracySec=1min
+Unit=lotto@balance.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,10 @@
+[Unit]
+Description=로또 당첨 확인 재확인 (일 09:00 KST)
+
+[Timer]
+OnCalendar=Sun *-*-* 09:00:00 Asia/Seoul
+AccuracySec=1min
+Unit=lotto@check.service
+
+[Install]
+WantedBy=timers.target
