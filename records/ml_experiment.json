@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "updated_at": "2026-12-07T08:55:14+09:00",
+ "updated_at": "2026-12-12T21:30:02+09:00",
  "method": {
   "model": "pooled logistic regression (monitor/ml.py, 5 features, 70 epochs)",
   "features": [
@@ -2949,8 +2949,8 @@
   },
   {
    "round": 1254,
-   "status": "predicted",
-   "draw_date": "",
+   "status": "settled",
+   "draw_date": "2026-12-12",
    "training_end": 1253,
    "training_rounds": 1253,
    "top10": [
@@ -2986,28 +2986,171 @@
     33,
     23,
     1
-   ]
+   ],
+   "actual_numbers": [
+    24,
+    33,
+    36,
+    39,
+    41,
+    43
+   ],
+   "bonus": 23,
+   "top10_hits": 2,
+   "top20_hits": 3,
+   "games": [
+    {
+     "slot": "A",
+     "mode": "반자동",
+     "numbers": [
+      2,
+      9,
+      15,
+      18,
+      40,
+      45
+     ],
+     "ml_numbers": [
+      2,
+      9,
+      18
+     ],
+     "ml_hits": 0,
+     "auto_numbers": [
+      15,
+      40,
+      45
+     ],
+     "auto_hits": 0
+    },
+    {
+     "slot": "A",
+     "mode": "반자동",
+     "numbers": [
+      9,
+      15,
+      24,
+      25,
+      41,
+      42
+     ],
+     "ml_numbers": [
+      9,
+      24,
+      42
+     ],
+     "ml_hits": 1,
+     "auto_numbers": [
+      15,
+      25,
+      41
+     ],
+     "auto_hits": 1
+    },
+    {
+     "slot": "A",
+     "mode": "반자동",
+     "numbers": [
+      19,
+      21,
+      28,
+      35,
+      38,
+      44
+     ],
+     "ml_numbers": [
+      35,
+      38,
+      44
+     ],
+     "ml_hits": 0,
+     "auto_numbers": [
+      19,
+      21,
+      28
+     ],
+     "auto_hits": 0
+    },
+    {
+     "slot": "A",
+     "mode": "반자동",
+     "numbers": [
+      3,
+      7,
+      13,
+      21,
+      27,
+      28
+     ],
+     "ml_numbers": [
+      3,
+      13,
+      21
+     ],
+     "ml_hits": 0,
+     "auto_numbers": [
+      7,
+      27,
+      28
+     ],
+     "auto_hits": 0
+    },
+    {
+     "slot": "A",
+     "mode": "반자동",
+     "numbers": [
+      1,
+      6,
+      7,
+      11,
+      22,
+      41
+     ],
+     "ml_numbers": [
+      7,
+      11,
+      22
+     ],
+     "ml_hits": 0,
+     "auto_numbers": [
+      1,
+      6,
+      41
+     ],
+     "auto_hits": 1
+    }
+   ],
+   "purchases": {
+    "games": 5,
+    "semi_games": 5,
+    "unknown_picks": 0,
+    "auto_only_games": 0,
+    "ml_picks": 15,
+    "ml_hits": 1,
+    "auto_picks": 15,
+    "auto_hits": 2
+   }
   }
  ],
  "summary": {
-  "settled_rounds": 31,
+  "settled_rounds": 32,
   "first_round": 1223,
-  "last_round": 1253,
-  "top10_average": 1.226,
-  "top20_average": 2.323,
-  "top10_delta": -0.108,
-  "top20_delta": -0.344,
+  "last_round": 1254,
+  "top10_average": 1.25,
+  "top20_average": 2.344,
+  "top10_delta": -0.083,
+  "top20_delta": -0.323,
   "purchases": {
-   "games": 42,
-   "semi_games": 4,
+   "games": 47,
+   "semi_games": 9,
    "unknown_picks": 1,
    "auto_only_games": 37,
-   "ml_picks": 12,
-   "ml_hits": 1,
-   "auto_picks": 12,
-   "auto_hits": 1
+   "ml_picks": 27,
+   "ml_hits": 2,
+   "auto_picks": 27,
+   "auto_hits": 3
   },
-  "ml_hit_rate": 0.0833,
-  "auto_hit_rate": 0.0833
+  "ml_hit_rate": 0.0741,
+  "auto_hit_rate": 0.1111
  }
 }
