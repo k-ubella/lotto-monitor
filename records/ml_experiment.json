@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "updated_at": "2026-12-12T21:30:02+09:00",
+ "updated_at": "2026-12-14T08:55:31+09:00",
  "method": {
   "model": "pooled logistic regression (monitor/ml.py, 5 features, 70 epochs)",
   "features": [
@@ -3130,6 +3130,47 @@
     "auto_picks": 15,
     "auto_hits": 2
    }
+  },
+  {
+   "round": 1255,
+   "status": "predicted",
+   "draw_date": "",
+   "training_end": 1254,
+   "training_rounds": 1254,
+   "top10": [
+    43,
+    39,
+    41,
+    36,
+    33,
+    24,
+    5,
+    2,
+    8,
+    32
+   ],
+   "top20": [
+    43,
+    39,
+    41,
+    36,
+    33,
+    24,
+    5,
+    2,
+    8,
+    32,
+    25,
+    40,
+    14,
+    4,
+    10,
+    44,
+    9,
+    20,
+    1,
+    23
+   ]
   }
  ],
  "summary": {
